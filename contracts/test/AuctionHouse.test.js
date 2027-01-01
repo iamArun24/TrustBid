@@ -335,16 +335,22 @@ describe("AuctionHouse", function () {
       const { auctionHouse, seller } = await deployFixture();
       const houseAddress = await auctionHouse.getAddress();
 
+      // A second, real NFT that the mock itself will own and approve, so the reentrant
+      // createAuction below is valid in every respect except the reentrancy guard.
       const AssetNFT = await ethers.getContractFactory("AssetNFT");
       const secondNft = await AssetNFT.deploy();
       await secondNft.waitForDeployment();
       await (await secondNft.mintAsset(seller.address, CID)).wait();
       const secondTokenId = await secondNft.totalMinted();
-      await (await secondNft.connect(seller).approve(houseAddress, secondTokenId)).wait();
 
       const ReentrantNFT = await ethers.getContractFactory("ReentrantNFT");
       const reentrant = await ReentrantNFT.deploy();
       await reentrant.waitForDeployment();
+      const mockAddress = await reentrant.getAddress();
+
+      await (await secondNft.connect(seller).transferFrom(seller.address, mockAddress, secondTokenId)).wait();
+      await (await reentrant.approveOn(await secondNft.getAddress(), houseAddress, secondTokenId)).wait();
+
       await (await reentrant.setOwner(seller.address)).wait();
       await (await reentrant.setAuctionHouse(houseAddress)).wait();
 
@@ -359,13 +365,17 @@ describe("AuctionHouse", function () {
       ]);
       await (await reentrant.setReentryCall(reentryCall)).wait();
 
-      await (await auctionHouse.connect(seller).createAuction(await reentrant.getAddress(), 1, ethers.parseEther("1"), ethers.parseEther("0.1"), HOUR, HOUR, CID)).wait();
+      await (await auctionHouse.connect(seller).createAuction(mockAddress, 1, ethers.parseEther("1"), ethers.parseEther("0.1"), HOUR, HOUR, CID)).wait();
 
+      // The inner call owns and is approved for the token it lists, so the only thing that
+      // can stop it is the guard: it must revert with ReentrancyGuardReentrantCall, not
+      // with NotTokenOwner/NFTNotApproved, and it must not create a second auction.
       expect(await reentrant.reentrySucceeded()).to.equal(false);
+      expect(await reentrant.reentryReturnData()).to.equal(
+        auctionHouse.interface.getError("ReentrancyGuardReentrantCall").selector
+      );
       expect(await auctionHouse.getAuctionCount()).to.equal(1);
-
-      await (await auctionHouse.connect(seller).createAuction(await secondNft.getAddress(), secondTokenId, ethers.parseEther("1"), ethers.parseEther("0.1"), HOUR, HOUR, CID)).wait();
-      expect(await auctionHouse.getAuctionCount()).to.equal(2);
+      expect(await secondNft.ownerOf(secondTokenId)).to.equal(mockAddress);
     });
   });
 });

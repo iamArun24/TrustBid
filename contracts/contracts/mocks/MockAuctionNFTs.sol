@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
+import "@openzeppelin/contracts/token/ERC721/IERC721.sol";
+
 /**
  * @title MockAuctionNFTs
  * @notice Adversarial NFT mocks used only by the AuctionHouse Hardhat tests.
@@ -42,6 +44,7 @@ contract ReentrantNFT {
     address public auctionHouse;
     bytes public reentryCall;
     bool public reentrySucceeded;
+    bytes public reentryReturnData;
 
     function setOwner(address owner) external {
         _owner = owner;
@@ -53,6 +56,12 @@ contract ReentrantNFT {
 
     function setReentryCall(bytes calldata data) external {
         reentryCall = data;
+    }
+
+    /// @dev Lets this mock approve an operator on an ERC-721 it holds, so the token it
+    ///      re-enters with is approved exactly as a real seller's would be.
+    function approveOn(address nft, address operator, uint256 tokenId) external {
+        IERC721(nft).approve(operator, tokenId);
     }
 
     function ownerOf(uint256) external view returns (address) {
@@ -69,8 +78,9 @@ contract ReentrantNFT {
 
     function transferFrom(address, address to, uint256) external {
         _owner = to;
-        (bool ok, ) = auctionHouse.call(reentryCall);
+        (bool ok, bytes memory returnData) = auctionHouse.call(reentryCall);
         reentrySucceeded = ok;
+        reentryReturnData = returnData;
     }
 }
 
